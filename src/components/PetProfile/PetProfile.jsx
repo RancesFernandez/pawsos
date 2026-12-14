@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   Save,
   ShieldCheck,
@@ -96,7 +96,12 @@ const fields = {
     ["vaccines", "Vacunas al día", "select", ["Sí", "No", "No estoy seguro/a"]],
     ["nextVaccineDate", "Próxima vacuna / refuerzo", "date"],
     ["lastVetVisit", "Última visita veterinaria", "date"],
-    ["sterilized", "¿Está castrada/o?", "select", ["Sí", "No", "No aplica", "No estoy seguro/a"]],
+    [
+      "sterilized",
+      "¿Está castrada/o?",
+      "select",
+      ["Sí", "No", "No aplica", "No estoy seguro/a"],
+    ],
     ["allergies", "Alergias", "text"],
     ["conditions", "Condiciones médicas importantes", "textarea"],
     ["medication", "Medicamentos y dosis", "textarea"],
@@ -111,8 +116,20 @@ const fields = {
   ],
 };
 
-export default function PetProfile({ pet, setPet, onNavigate }) {
+export default function PetProfile({
+  pet,
+  pets = [],
+  onSwitchPet,
+  onAddPet,
+  setPet,
+  onNavigate,
+}) {
   const [draft, setDraft] = useState(pet);
+  useEffect(() => {
+    setDraft(pet);
+    setSaved(false);
+    setSection("basic");
+  }, [pet.id]);
   const [saved, setSaved] = useState(false);
   const [section, setSection] = useState("basic");
 
@@ -136,14 +153,43 @@ export default function PetProfile({ pet, setPet, onNavigate }) {
   if (draft.species === "Otro") completionFields.push("speciesOther");
   if (draft.animalType === "Otro") completionFields.push("animalTypeOther");
   const completedFields = completionFields.filter((key) =>
-    String(draft[key] ?? "").trim()
+    String(draft[key] ?? "").trim(),
   ).length;
   const completion = Math.round(
-    (completedFields / Math.max(completionFields.length, 1)) * 100
+    (completedFields / Math.max(completionFields.length, 1)) * 100,
   );
 
   return (
     <section className="profile-page">
+      <div className="pet-switcher card-panel">
+        <div className="pet-switcher-copy">
+          <span className="section-kicker">MIS MASCOTAS</span>
+          <strong>Cada huellita tiene su propio espacio</strong>
+          <small>Cambiá de mascota para consultar o editar su ficha.</small>
+        </div>
+        <div className="pet-switcher-controls">
+          <label
+            className="pet-switcher-select-label"
+            htmlFor="pet-profile-select"
+          >
+            Mascota activa
+          </label>
+          <select
+            id="pet-profile-select"
+            value={pet.id || ""}
+            onChange={(e) => onSwitchPet?.(e.target.value)}
+          >
+            {pets.map((item, index) => (
+              <option key={item.id || index} value={item.id}>
+                {item.name || "Mascota sin nombre"}
+              </option>
+            ))}
+          </select>
+          <button type="button" className="secondary-button" onClick={onAddPet}>
+            <PawPrint size={16} /> Agregar mascota
+          </button>
+        </div>
+      </div>
       <div className="profile-hero">
         <PetAvatar
           pet={draft}
@@ -164,9 +210,7 @@ export default function PetProfile({ pet, setPet, onNavigate }) {
         </div>
         <div className="profile-completion">
           <span>Tu ficha</span>
-          <strong>
-{completion}%
-          </strong>
+          <strong>{completion}%</strong>
           <div>
             <i
               style={{
@@ -174,7 +218,9 @@ export default function PetProfile({ pet, setPet, onNavigate }) {
               }}
             />
           </div>
-          <small>{completedFields} de {completionFields.length} datos completados</small>
+          <small>
+            {completedFields} de {completionFields.length} datos completados
+          </small>
         </div>
       </div>
       <div className="profile-layout">
@@ -221,7 +267,9 @@ export default function PetProfile({ pet, setPet, onNavigate }) {
                         >
                           <option value="">Elegí una opción…</option>
                           {options.map((option) => (
-                            <option key={option} value={option}>{option}</option>
+                            <option key={option} value={option}>
+                              {option}
+                            </option>
                           ))}
                         </select>
                       ) : type === "textarea" ? (
@@ -276,7 +324,6 @@ export default function PetProfile({ pet, setPet, onNavigate }) {
           </div>
         </form>
       </div>
-
     </section>
   );
 }

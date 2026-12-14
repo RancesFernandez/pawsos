@@ -1,0 +1,18 @@
+.account-page{display:block}
+.account-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
+.account-card{background:#fffefa;border:1px solid #e8e8de;border-radius:20px;padding:22px;display:flex;flex-direction:column;gap:14px;box-shadow:0 6px 20px #25384d0a}
+.account-wide{grid-column:1/-1}
+.account-card h3{margin:0;display:flex;align-items:center;gap:9px;font-family:Nunito,sans-serif;font-size:18px;color:#2f4053}
+.account-card form{display:flex;flex-direction:column;gap:12px}
+.account-card label{display:flex;flex-direction:column;gap:6px;font-size:13px;font-weight:700;color:#59656f}
+.account-card input{border:1px solid #d8dde2;border-radius:12px;padding:11px 13px;font-size:14px;background:#fff;color:#2f4053}
+.account-card .primary-button,.account-card .secondary-button,.account-card .danger-button{align-self:flex-start;display:inline-flex;align-items:center;gap:8px}
+.account-meta,.account-note{margin:0;display:flex;align-items:center;gap:8px;color:#6a747d;font-size:13.5px;line-height:1.55}
+.account-stats{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:4px 0 0}
+.account-stats div{background:#f3f5f7;border-radius:14px;padding:12px;text-align:center}
+.account-stats dt{font-size:11px;font-weight:800;letter-spacing:.6px;color:#8a949c;text-transform:uppercase}
+.account-stats dd{margin:4px 0 0;font-family:Nunito,sans-serif;font-size:22px;font-weight:900;color:#3f5368}
+.privacy-list{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:9px;color:#59656f;font-size:14px;line-height:1.55}
+.account-actions{display:flex;gap:10px;flex-wrap:wrap}
+.account-danger{border-color:#f0d3c9;background:#fffaf7}
+@media(max-width:800px){.account-grid{grid-template-columns:1fr}}

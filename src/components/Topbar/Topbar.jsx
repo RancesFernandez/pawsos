@@ -1,7 +1,8 @@
 import { Search, Plus, Menu } from "lucide-react";
+import PetSwitcher from "../PetSwitcher/PetSwitcher";
 import "./Topbar.css";
 
-export default function Topbar({ title, subtitle, onAdd, onMobileMenu }) {
+export default function Topbar({ title, subtitle, onAdd, onMobileMenu, pet, pets, onSwitchPet, onAddPet }) {
   return (
     <header className="topbar">
       <div className="topbar-title-wrap">
@@ -19,6 +20,7 @@ export default function Topbar({ title, subtitle, onAdd, onMobileMenu }) {
         </div>
       </div>
       <div className="topbar-actions">
+        <PetSwitcher pet={pet} pets={pets} onSwitchPet={onSwitchPet} onAddPet={onAddPet} compact />
         <button
           className="icon-button search-button"
           aria-label="Buscar"

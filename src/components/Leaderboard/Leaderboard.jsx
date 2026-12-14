@@ -4,9 +4,12 @@ import { loadLeaderboard, loadLostPetAlerts, createLostPetAlert, resolveLostPetA
 import { firebaseConfigured, auth } from "../../firebase";
 import { compressImage } from "../../utils/compressImage";
 import { openImagePreview } from "../../utils/imagePreview";
+import { useToast } from "../Toast/Toast";
 import "./Leaderboard.css";
+import Pagination from "../Pagination/Pagination";
 
 export default function Leaderboard({ entries, pet, user }) {
+  const { toast, confirm } = useToast();
   const [people, setPeople] = useState([]);
   const [alerts, setAlerts] = useState([]);
   const [filter, setFilter] = useState({ species: "all", animalType: "all" });
@@ -17,6 +20,9 @@ export default function Leaderboard({ entries, pet, user }) {
   const [alertError, setAlertError] = useState("");
   const [demoAlerts, setDemoAlerts] = useState([]);
   const [photoBusy, setPhotoBusy] = useState(false);
+  const [rankingPage, setRankingPage] = useState(1);
+  const [alertsPage, setAlertsPage] = useState(1);
+  const pageSize = 8;
   const [form, setForm] = useState({ name: pet?.name || "", species: pet?.species || "", city: pet?.city || "", contact: pet?.whatsapp || pet?.phone || "", details: "", photo: pet?.photo || "" });
 
   const refresh = async () => {
@@ -40,6 +46,8 @@ export default function Leaderboard({ entries, pet, user }) {
   const shown = source.filter((x) => (filter.species === "all" || x.species === filter.species) && (filter.animalType === "all" || x.animalType === filter.animalType)).sort((a, b) => b.points - a.points);
   const mine = Number(user?.points ?? entries.length * 10);
   const visibleAlerts = (firebaseConfigured ? alerts : demoAlerts).filter((a) => a.status !== "found").sort((a,b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")));
+  const pageRanking = shown.slice((rankingPage - 1) * pageSize, rankingPage * pageSize);
+  const pageAlerts = visibleAlerts.slice((alertsPage - 1) * pageSize, alertsPage * pageSize);
 
   const submitAlert = async (event) => {
     event.preventDefault();
@@ -61,9 +69,14 @@ export default function Leaderboard({ entries, pet, user }) {
     finally { setSavingAlert(false); }
   };
   const markFound = async (alert) => {
-    if (!window.confirm(`¿Confirmás que ${alert.name || "la mascota"} ya volvió a casa?`)) return;
+    const ok = await confirm({
+      title: "¡Qué buena noticia!",
+      message: `¿Confirmás que ${alert.name || "la mascota"} ya volvió a casa? El aviso dejará de mostrarse.`,
+      confirmLabel: "Sí, ya volvió",
+    });
+    if (!ok) return;
     try {
-      if (firebaseConfigured) { await resolveLostPetAlert(alert.id, auth.currentUser.uid); setAlerts((list) => list.map((item) => item.id === alert.id ? { ...item, status: "found" } : item)); }
+      if (firebaseConfigured) { await resolveLostPetAlert(alert.id, auth.currentUser.uid); setAlerts((list) => list.map((item) => item.id === alert.id ? { ...item, status: "found" } : item)); toast("¡Nos alegra mucho! Aviso cerrado 💛"); }
       else setDemoAlerts((list) => list.map((item) => item.id === alert.id ? { ...item, status: "found" } : item));
     } catch (e) { setAlertError("No se pudo cerrar el aviso. Revisá que seas quien lo publicó."); }
   };
@@ -87,7 +100,7 @@ export default function Leaderboard({ entries, pet, user }) {
           {firebaseConfigured && !auth?.currentUser && <small>Necesitás iniciar sesión para publicar avisos en la comunidad.</small>}
         </form>}
         {!showAlertForm && alertError && <p className="lost-alert-error" role="alert">{alertError}</p>}
-        <div className="lost-alert-list">{alertsLoading ? <p className="lost-empty">Cargando avisos…</p> : visibleAlerts.map((alert) => <article className="lost-alert-card" key={alert.id}>
+        <div className="lost-alert-list">{alertsLoading ? <p className="lost-empty">Cargando avisos…</p> : pageAlerts.map((alert) => <article className="lost-alert-card" key={alert.id}>
           {alert.photo ? <img className="lost-alert-photo image-zoomable" src={alert.photo} alt={`Foto de ${alert.name}`} role="button" tabIndex={0} onClick={() => openImagePreview(alert.photo, `Mascota perdida: ${alert.name}`)} onKeyDown={(e)=>(e.key === "Enter" || e.key === " ") && (e.preventDefault(),openImagePreview(alert.photo, `Mascota perdida: ${alert.name}`))}/> : <div className="lost-alert-photo-placeholder"><PawPrint size={30}/></div>}
           <div className="lost-alert-content"><div className="lost-alert-card-title"><span className="lost-status-pill"><span/>SE BUSCA</span><small>{formatDate(alert.createdAt)}</small></div><h4>{alert.name}</h4>{alert.species && <p className="lost-alert-species">{alert.species}</p>}<p className="lost-alert-details">{alert.details}</p><p className="lost-alert-meta"><MapPin size={15}/>{alert.city}</p><a className="lost-contact-link" href={`https://wa.me/${String(alert.contact || "").replace(/[^0-9]/g, "")}`} target="_blank" rel="noreferrer"><Phone size={15}/>Contactar por WhatsApp</a><small className="lost-published-by">Publicado por {alert.displayName || "una familia Huellita"}</small>{alert.ownerUid && (user?.uid === alert.ownerUid || (!firebaseConfigured && alert.ownerUid === "demo")) && <button className="lost-found-button" onClick={() => markFound(alert)}><CheckCircle2 size={15}/>Marcar como encontrada</button>}</div>
         </article>)}{!alertsLoading && !visibleAlerts.length && <div className="lost-empty"><PawPrint size={24}/><strong>No hay avisos activos</strong><span>Si alguien necesita ayuda, podés ser la primera persona en compartir un aviso.</span></div>}</div>
@@ -95,8 +108,8 @@ export default function Leaderboard({ entries, pet, user }) {
       </section>
       <div className="points-card"><div className="points-icon"><PawPrint size={23}/></div><div><span>TUS PUNTOS DE CUIDADO</span><strong>{mine} <small>pts</small></strong><p>Sumá puntos registrando momentos en el diario.</p></div><div className="points-badge">Nivel {mine >= 100 ? "Estrella" : mine >= 50 ? "Amoroso" : "Aprendiz"}</div></div>
       <div className="leaderboard-toolbar"><div><h3>Ranking de la comunidad</h3><p>Un poquito de inspiración entre familias.</p></div><button onClick={refresh} disabled={!firebaseConfigured || loading} title="Actualizar ranking"><RefreshCw size={15}/>{loading ? "Actualizando" : "Actualizar"}</button></div>
-      <div className="leaderboard-filters"><label>Especie<select value={filter.species} onChange={(e) => setFilter({ ...filter, species: e.target.value })}><option value="all">Todas las especies</option>{species.map((s) => <option key={s}>{s}</option>)}</select></label><label>Tipo de animal<select value={filter.animalType} onChange={(e) => setFilter({ ...filter, animalType: e.target.value })}><option value="all">Todos los tipos</option>{kinds.map((s) => <option key={s}>{s}</option>)}</select></label></div>
-      <div className="ranking-list">{shown.map((person, i) => <article className={`ranking-row ${i === 0 ? "rank-first" : ""}`} key={person.uid || person.displayName}><span className="rank-number">{i === 0 ? <Medal size={19}/> : String(i + 1).padStart(2, "0")}</span><div className="rank-avatar">{(person.petName || person.displayName || "🐾").slice(0, 1).toUpperCase()}</div><div className="rank-person"><strong>{person.displayName || "Familia huellita"}</strong><span>{person.petName || "Su mascota"} · {person.species || "Otra especie"}</span></div><strong className="rank-points">{person.points || 0} <small>pts</small></strong></article>)}{!shown.length && <p className="ranking-empty">Todavía no hay perfiles con esos filtros.</p>}</div>
+      <div className="leaderboard-filters"><label>Especie<select value={filter.species} onChange={(e) => { setFilter({ ...filter, species: e.target.value }); setRankingPage(1); }}><option value="all">Todas las especies</option>{species.map((s) => <option key={s}>{s}</option>)}</select></label><label>Tipo de animal<select value={filter.animalType} onChange={(e) => { setFilter({ ...filter, animalType: e.target.value }); setRankingPage(1); }}><option value="all">Todos los tipos</option>{kinds.map((s) => <option key={s}>{s}</option>)}</select></label></div>
+      <div className="ranking-list">{pageRanking.map((person, i) => <article className={`ranking-row ${(rankingPage - 1) * pageSize + i === 0 ? "rank-first" : ""}`} key={person.uid || person.displayName}><span className="rank-number">{(rankingPage - 1) * pageSize + i === 0 ? <Medal size={19}/> : String((rankingPage - 1) * pageSize + i + 1).padStart(2, "0")}</span><div className="rank-avatar">{(person.petName || person.displayName || "🐾").slice(0, 1).toUpperCase()}</div><div className="rank-person"><strong>{person.displayName || "Familia huellita"}</strong><span>{person.petName || "Su mascota"} · {person.species || "Otra especie"}</span></div><strong className="rank-points">{person.points || 0} <small>pts</small></strong></article>)}{!shown.length && <p className="ranking-empty">Todavía no hay perfiles con esos filtros.</p>}<Pagination page={rankingPage} pageSize={pageSize} total={shown.length} onChange={setRankingPage} label="perfiles" /></div>
       <p className="ranking-footnote">{firebaseConfigured ? "Ranking sincronizado con los perfiles públicos de Huellita." : "Vista de muestra: el ranking entre usuarios se activa al configurar Firebase."} Los puntos reconocen la constancia; no son una evaluación de la calidad del cuidado.</p>
     </section>
   );

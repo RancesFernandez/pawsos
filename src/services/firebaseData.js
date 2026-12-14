@@ -12,8 +12,12 @@ import {
   addDoc,
   updateDoc,
   serverTimestamp,
+  where,
+  writeBatch,
 } from "firebase/firestore";
 import { db } from "../firebase";
+import { firestoreErrorMessage } from "../utils/authErrors";
+export { firestoreErrorMessage };
 
 const publicFields = (pet, uid) => ({
   id: pet.id,
@@ -32,6 +36,10 @@ const publicFields = (pet, uid) => ({
   temperament: pet.temperament || "",
   bio: pet.bio || "",
   reward: pet.reward || '',
+  microchip: pet.microchip || "",
+  lost: Boolean(pet.lost),
+  lostSince: pet.lost ? pet.lostSince || "" : "",
+  lostMessage: pet.lost ? pet.lostMessage || "" : "",
   ownerName: pet.ownerName || "",
   phone: pet.phone || "",
   whatsapp: pet.whatsapp || "",
@@ -50,10 +58,30 @@ const publicFields = (pet, uid) => ({
   updatedAt: new Date().toISOString(),
 });
 export async function loadUserData(uid) {
-  const petSnap = await getDoc(doc(db, "users", uid, "pets", "main"));
+  const petsSnap = await getDocs(collection(db, "users", uid, "pets"));
   const entriesSnap = await getDocs(collection(db, "users", uid, "entries"));
+  let pets = petsSnap.docs.map((d) => ({ ...d.data(), id: d.data().id || d.id }));
+  // Migración transparente: las cuentas antiguas guardaban su mascota en el documento "main".
+  const legacyDoc = petsSnap.docs.find((d) => d.id === "main");
+  if (legacyDoc) {
+    const legacyData = legacyDoc.data();
+    const legacyId = legacyData.id && legacyData.id !== "main" ? legacyData.id : crypto.randomUUID();
+    const alreadyMigrated = petsSnap.docs.some((d) => d.id === legacyId && d.id !== "main");
+    if (!alreadyMigrated) {
+      const migrated = { ...legacyData, id: legacyId };
+      await setDoc(doc(db, "users", uid, "pets", legacyId), migrated);
+      if (!pets.some((p) => p.id === legacyId)) pets.push(migrated);
+    }
+    await deleteDoc(doc(db, "users", uid, "pets", "main"));
+    pets = pets.filter((p) => p.id !== "main");
+  }
+  syncedEntries.set(
+    uid,
+    new Map(entriesSnap.docs.map((d) => [d.id, stable({ ...d.data() })])),
+  );
   return {
-    pet: petSnap.exists() ? petSnap.data() : null,
+    pets,
+    pet: pets[0] || null,
     entries: entriesSnap.docs.map((d) => ({ id: d.id, ...d.data() })),
   };
 }
@@ -63,7 +91,7 @@ export async function savePet(uid, pet, user) {
     ownerUid: uid,
     id: pet.id && pet.id !== "luna-demo" ? pet.id : crypto.randomUUID(),
   };
-  await setDoc(doc(db, "users", uid, "pets", "main"), full);
+  await setDoc(doc(db, "users", uid, "pets", full.id), full);
   await setDoc(doc(db, "publicPets", full.id), publicFields(full, uid));
   // Actualizar los datos visibles del ranking sin perder nunca los puntos.
   // La transacción evita que una edición de mascota pise una actualización
@@ -97,17 +125,41 @@ export async function savePet(uid, pet, user) {
   });
   return full;
 }
+// Última versión sincronizada por cuenta: permite escribir solo lo que cambió
+// (ahorra cuota gratuita de Firestore y evita reescribir todo el diario).
+const syncedEntries = new Map();
+const stable = (value) => JSON.stringify(value, Object.keys(value).sort());
 export async function saveEntries(uid, entries) {
-  const current = await getDocs(collection(db, "users", uid, "entries"));
-  const ids = new Set(entries.map((e) => e.id));
-  await Promise.all(
-    current.docs.filter((d) => !ids.has(d.id)).map((d) => deleteDoc(d.ref)),
-  );
-  await Promise.all(
-    entries.map(({ id, ...data }) =>
-      setDoc(doc(db, "users", uid, "entries", id), data),
-    ),
-  );
+  let known = syncedEntries.get(uid);
+  if (!known) {
+    const current = await getDocs(collection(db, "users", uid, "entries"));
+    known = new Map(current.docs.map((d) => [d.id, stable({ ...d.data() })]));
+  }
+  const next = new Map();
+  const writes = [];
+  entries.forEach(({ id, ...data }) => {
+    const key = stable(data);
+    next.set(id, key);
+    if (known.get(id) !== key) writes.push({ type: "set", id, data });
+  });
+  known.forEach((_, id) => {
+    if (!next.has(id)) writes.push({ type: "delete", id });
+  });
+  // Lotes de hasta 400 operaciones (el límite de Firestore es 500).
+  for (let i = 0; i < writes.length; i += 400) {
+    const batch = writeBatch(db);
+    writes.slice(i, i + 400).forEach((op) => {
+      const ref = doc(db, "users", uid, "entries", op.id);
+      if (op.type === "set") batch.set(ref, op.data);
+      else batch.delete(ref);
+    });
+    await batch.commit();
+  }
+  syncedEntries.set(uid, next);
+}
+export function resetEntriesCache(uid) {
+  if (uid) syncedEntries.delete(uid);
+  else syncedEntries.clear();
 }
 export async function getPublicPet(id) {
   const snap = await getDoc(doc(db, "publicPets", id));
@@ -122,27 +174,31 @@ export async function loadLeaderboard() {
   const snap = await getDocs(q);
   return snap.docs.map((d) => d.data());
 }
-export async function updateLeaderboard(uid, points, pet, user) {
-  await setDoc(
-    doc(db, "leaderboardProfiles", uid),
-    {
-      uid,
-      displayName:
-        user?.displayName || user?.email?.split("@")[0] || "Amante de mascotas",
-      points,
-      species:
-        pet.species === "Otro"
-          ? pet.speciesOther || "Otra especie"
-          : pet.species || "Otra",
-      animalType:
-        pet.animalType === "Otro"
-          ? pet.animalTypeOther || "Otro tipo"
-          : pet.animalType || "Mascota doméstica",
-      petName: pet.name || "Mi mascota",
-      updatedAt: new Date().toISOString(),
-    },
-    { merge: true },
-  );
+/** Suma puntos de forma atómica y devuelve el total vigente (seguro entre varios dispositivos). */
+export async function updateLeaderboard(uid, amount, pet, user) {
+  const ref = doc(db, "leaderboardProfiles", uid);
+  const profile = {
+    uid,
+    displayName:
+      user?.displayName || user?.email?.split("@")[0] || "Amante de mascotas",
+    species:
+      pet.species === "Otro"
+        ? pet.speciesOther || "Otra especie"
+        : pet.species || "Otra",
+    animalType:
+      pet.animalType === "Otro"
+        ? pet.animalTypeOther || "Otro tipo"
+        : pet.animalType || "Mascota doméstica",
+    petName: pet.name || "Mi mascota",
+    updatedAt: new Date().toISOString(),
+  };
+  return runTransaction(db, async (transaction) => {
+    const snap = await transaction.get(ref);
+    const current = snap.exists() ? Number(snap.data().points) || 0 : 0;
+    const total = current + amount;
+    transaction.set(ref, { ...profile, points: total }, { merge: true });
+    return total;
+  });
 }
 
 // Avisos públicos de mascotas perdidas en la sección Comunidad.
@@ -192,9 +248,9 @@ export async function loadSharedPaws() {
   return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
 }
 export async function loadMySharedEntryIds(uid) {
-  const q = query(collection(db, "sharedPaws"));
+  const q = query(collection(db, "sharedPaws"), where("ownerUid", "==", uid));
   const snap = await getDocs(q);
-  return snap.docs.filter((d) => d.data().ownerUid === uid).map((d) => d.data().entryId);
+  return snap.docs.map((d) => d.data().entryId);
 }
 export async function loadPostReactions(postIds) {
   return Promise.all(postIds.map(async (postId) => {
@@ -206,4 +262,63 @@ export async function setPostReaction(postId, uid, emoji) {
   const ref = doc(db, "sharedPaws", postId, "reactions", uid);
   if (!emoji) return deleteDoc(ref);
   await setDoc(ref, { uid, emoji, updatedAt: new Date().toISOString() });
+}
+
+/** Puntos actuales de una cuenta. */
+export async function loadPoints(uid) {
+  const snap = await getDoc(doc(db, "leaderboardProfiles", uid));
+  return snap.exists() ? Number(snap.data().points || 0) : 0;
+}
+
+/** Reúne todos los datos de la cuenta para descargarlos (portabilidad). */
+export async function exportUserData(uid) {
+  const [pets, entries, shared, alerts] = await Promise.all([
+    getDocs(collection(db, "users", uid, "pets")),
+    getDocs(collection(db, "users", uid, "entries")),
+    getDocs(query(collection(db, "sharedPaws"), where("ownerUid", "==", uid))),
+    getDocs(query(collection(db, "lostPetAlerts"), where("ownerUid", "==", uid))),
+  ]);
+  const points = await loadPoints(uid).catch(() => 0);
+  return {
+    exportedAt: new Date().toISOString(),
+    points,
+    pets: pets.docs.map((d) => ({ id: d.id, ...d.data() })),
+    entries: entries.docs.map((d) => ({ id: d.id, ...d.data() })),
+    sharedPosts: shared.docs.map((d) => ({ id: d.id, ...d.data() })),
+    lostPetAlerts: alerts.docs.map((d) => ({ id: d.id, ...d.data() })),
+  };
+}
+
+/** Borra todo lo que la cuenta guardó en Firestore (no borra el usuario de Auth). */
+export async function deleteAllUserData(uid) {
+  const [pets, entries, shared, alerts] = await Promise.all([
+    getDocs(collection(db, "users", uid, "pets")),
+    getDocs(collection(db, "users", uid, "entries")),
+    getDocs(query(collection(db, "sharedPaws"), where("ownerUid", "==", uid))),
+    getDocs(query(collection(db, "lostPetAlerts"), where("ownerUid", "==", uid))),
+  ]);
+  const refs = [
+    ...pets.docs.map((d) => d.ref),
+    ...pets.docs.map((d) => doc(db, "publicPets", d.id)),
+    ...entries.docs.map((d) => d.ref),
+    ...shared.docs.map((d) => d.ref),
+    ...alerts.docs.map((d) => d.ref),
+    doc(db, "leaderboardProfiles", uid),
+  ];
+  for (let i = 0; i < refs.length; i += 400) {
+    const batch = writeBatch(db);
+    refs.slice(i, i + 400).forEach((ref) => batch.delete(ref));
+    await batch.commit();
+  }
+  resetEntriesCache(uid);
+}
+
+/** Cambia el modo "perdida" publicando o retirando el aviso en la ficha pública. */
+export async function setPetLostMode(petId, lost, message = "") {
+  await updateDoc(doc(db, "publicPets", petId), {
+    lost: Boolean(lost),
+    lostSince: lost ? new Date().toISOString() : "",
+    lostMessage: lost ? String(message).slice(0, 300) : "",
+    updatedAt: new Date().toISOString(),
+  });
 }

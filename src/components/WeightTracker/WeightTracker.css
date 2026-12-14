@@ -1,0 +1,27 @@
+.weight-card{margin-top:18px;background:#fffefa;border:1px solid #e8e8de;border-radius:20px;padding:22px;margin-bottom:18px;box-shadow:0 6px 20px #25384d0a}
+.weight-head{display:flex;justify-content:space-between;gap:14px;align-items:flex-start;flex-wrap:wrap}
+.weight-head h3{margin:0;display:flex;align-items:center;gap:9px;font-family:Nunito,sans-serif;font-size:18px;color:#2f4053}
+.weight-head p{margin:5px 0 0;color:#7a848c;font-size:13px}
+.weight-now{text-align:right}.weight-now strong{display:block;font-family:Nunito,sans-serif;font-size:26px;color:#3f5368}
+.weight-now span{display:inline-flex;align-items:center;gap:4px;font-size:12.5px;font-weight:800;color:#7a848c}
+.weight-now .up{color:#b5713a}.weight-now .down{color:#4c8a64}
+.weight-form{display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap;margin:16px 0}
+.weight-form label{display:flex;flex-direction:column;gap:5px;font-size:12.5px;font-weight:700;color:#59656f}
+.weight-form input{border:1px solid #d8dde2;border-radius:12px;padding:10px 12px;font-size:14px;background:#fff;width:150px}
+.weight-chart{background:#f6f8fa;border-radius:16px;padding:10px}
+.weight-chart svg{width:100%;height:auto;display:block}
+.weight-chart .axis{stroke:#cdd5db;stroke-width:1}
+.weight-chart text{font-size:11px;fill:#8a949c}
+.weight-chart .line{fill:none;stroke:#3f5368;stroke-width:2.5;stroke-linecap:round;stroke-linejoin:round}
+.weight-chart .dot{fill:#fffefa;stroke:#d48b62;stroke-width:2.5}
+.weight-empty{margin:0;padding:14px;border-radius:14px;background:#f6f8fa;color:#7a848c;font-size:13.5px;text-align:center}
+.weight-list{list-style:none;margin:12px 0 0;padding:0;display:grid;gap:6px}
+.weight-list li{display:flex;align-items:center;gap:12px;font-size:13.5px;color:#59656f;padding:6px 4px;border-bottom:1px dashed #e6e8e1}
+.weight-list li span{flex:1}.weight-list strong{color:#2f4053}
+.weight-list button{min-height:0;border:0;background:none;color:#a0a8ae;cursor:pointer;padding:4px;border-radius:8px}
+.weight-list button:hover{color:#b5513a;background:#fbefeb}
+.health-reminders{margin-top:18px;display:flex;gap:16px;align-items:center;flex-wrap:wrap;background:#fff8ee;border:1px solid #f0dfc2;border-radius:16px;padding:14px 18px;margin-bottom:18px;color:#7a5a2c}
+.health-reminders ul{list-style:none;margin:0;padding:0;display:flex;gap:10px;flex-wrap:wrap}
+.health-reminders li{display:flex;flex-direction:column;background:#fffefa;border:1px solid #efe3cc;border-radius:12px;padding:8px 12px;font-size:13px;font-weight:700}
+.health-reminders li small{font-weight:600;color:#9a8561}
+.health-reminders .is-soon{border-color:#e9c48f}.health-reminders .is-overdue{border-color:#e4a998;background:#fff3ef}.health-reminders .is-overdue small{color:#b5513a}

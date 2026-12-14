@@ -2,6 +2,7 @@ import { Camera, PawPrint } from "lucide-react";
 import "./PetAvatar.css";
 import { compressImage } from "../../utils/compressImage";
 import { openImagePreview } from "../../utils/imagePreview";
+import { useToast } from "../Toast/Toast";
 
 export default function PetAvatar({
   pet,
@@ -10,13 +11,14 @@ export default function PetAvatar({
   onPhotoChange,
   onPreview,
 }) {
+  const { toast } = useToast();
   const handleChange = async (event) => {
     const file = event.target.files?.[0];
     if (!file) return;
     try {
       onPhotoChange?.(await compressImage(file, 180 * 1024));
     } catch (error) {
-      window.alert(error.message || "No se pudo optimizar la foto.");
+      toast(error.message || "No se pudo optimizar la foto.", "error");
     }
     event.target.value = "";
   };

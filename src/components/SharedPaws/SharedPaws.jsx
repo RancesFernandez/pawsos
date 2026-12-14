@@ -13,6 +13,7 @@ import {
   setPostReaction,
 } from "../../services/firebaseData";
 import { openImagePreview } from "../../utils/imagePreview";
+import Pagination from "../Pagination/Pagination";
 import "./SharedPaws.css";
 
 const emojis = ["❤️", "🥰", "🐾", "😂", "👏"];
@@ -28,6 +29,9 @@ export default function SharedPaws({ user, firebaseConfigured }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("");
+  const [page, setPage] = useState(1);
+  const pageSize = 8;
+  const pagePosts = posts.slice((page - 1) * pageSize, page * pageSize);
   const refresh = useCallback(async () => {
     if (!firebaseConfigured) {
       setPosts([]);
@@ -42,6 +46,7 @@ export default function SharedPaws({ user, firebaseConfigured }) {
     try {
       const items = await loadSharedPaws();
       setPosts(items);
+      setPage(1);
       const loaded = await loadPostReactions(items.map((p) => p.id));
       setReactions(Object.fromEntries(loaded));
     } catch (e) {
@@ -128,7 +133,7 @@ export default function SharedPaws({ user, firebaseConfigured }) {
         </div>
       ) : (
         <div className="shared-feed">
-          {posts.map((post) => {
+          {pagePosts.map((post) => {
             const list = reactions[post.id] || [];
             const mine = list.find((r) => r.uid === user?.uid)?.emoji;
             const counts = emojis
@@ -226,6 +231,7 @@ export default function SharedPaws({ user, firebaseConfigured }) {
               </article>
             );
           })}
+          <Pagination page={page} pageSize={pageSize} total={posts.length} onChange={setPage} label="publicaciones" />
         </div>
       )}
       <p className="shared-privacy-note">

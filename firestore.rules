@@ -1,74 +1,116 @@
 rules_version = '2';
+
+// Reglas de seguridad de Huellita.
+// Principio: cada persona solo escribe lo suyo; lo público es explícito y mínimo.
 service cloud.firestore {
   match /databases/{database}/documents {
-    function signedIn() { return request.auth != null; }
-    function isOwner(uid) { return signedIn() && request.auth.uid == uid; }
-    match /users/{uid}/pets/{petId} {
-      allow read, write: if isOwner(uid);
+
+    // ---------- Funciones auxiliares ----------
+    function signedIn() {
+      return request.auth != null;
     }
-    match /users/{uid}/entries/{entryId} {
-      allow read, write: if isOwner(uid);
+    function isOwner(uid) {
+      return signedIn() && request.auth.uid == uid;
     }
-    // La ficha QR pública contiene SOLO los campos elegidos para mostrar a quien escanea.
-    match /publicPets/{petId} {
-      allow read: if true;
-      allow create, update: if signedIn() && request.resource.data.ownerUid == request.auth.uid && request.resource.data.keys().hasOnly(['id','ownerUid','name','species','speciesOther','animalType','animalTypeOther','breed','reward','birthDate','sex','weight','color','photo','temperament','bio','ownerName','phone','whatsapp','city','allergies','conditions','medication','fears','emergencyNotes','food','foodAmount','foodSchedule','walkNotes','vetName','vetPhone','updatedAt']);
-      allow delete: if signedIn() && resource.data.ownerUid == request.auth.uid;
+    // El documento nuevo declara como dueña a la persona autenticada.
+    function ownsNew() {
+      return signedIn() && request.resource.data.ownerUid == request.auth.uid;
+    }
+    // El documento existente pertenece a la persona autenticada.
+    function ownsExisting() {
+      return signedIn() && resource.data.ownerUid == request.auth.uid;
+    }
+    // Las fotos se guardan como data URL comprimida (~180 KB). Se limita el
+    // tamaño para no superar el 1 MB por documento ni permitir abuso.
+    function photoOk(field) {
+      return !(field in request.resource.data)
+        || (request.resource.data[field] is string && request.resource.data[field].size() < 400000);
+    }
+    function textOk(field, max) {
+      return !(field in request.resource.data)
+        || (request.resource.data[field] is string && request.resource.data[field].size() <= max);
     }
 
-    // Publicaciones comunitarias: solo se publican recuerdos que el usuario elige compartir.
-    // No incluir aquí datos privados del perfil, contactos ni información veterinaria.
+    // ---------- Datos privados de cada cuenta ----------
+    // users/{uid}/pets/{petId}  ·  users/{uid}/entries/{entryId}
+    match /users/{uid}/{document=**} {
+      allow read, write: if isOwner(uid);
+    }
+
+    // ---------- Ficha pública (QR) ----------
+    // Cualquiera con el enlace puede LEER una ficha (hace falta para el QR),
+    // pero no se puede listar toda la colección (no hay regla "list"). Solo su dueña la modifica.
+    match /publicPets/{petId} {
+      allow get: if true;
+      allow create: if ownsNew() && photoOk('photo');
+      allow update: if ownsExisting()
+                    && request.resource.data.ownerUid == resource.data.ownerUid
+                    && photoOk('photo');
+      // Se permite borrar un documento inexistente (limpieza de cuenta sin errores).
+      allow delete: if resource == null || ownsExisting();
+    }
+
+    // ---------- Ranking ----------
+    // El documento de ranking tiene el id de la persona. Los puntos solo pueden
+    // subir de a poco (el diario otorga 10 por recuerdo), para evitar trampas.
+    match /leaderboardProfiles/{uid} {
+      allow read: if signedIn();
+      allow create: if isOwner(uid)
+                    && request.resource.data.uid == uid
+                    && request.resource.data.points is number
+                    && request.resource.data.points >= 0
+                    && request.resource.data.points <= 50;
+      allow update: if isOwner(uid)
+                    && request.resource.data.uid == uid
+                    && request.resource.data.points is number
+                    && request.resource.data.points >= 0
+                    && request.resource.data.points <= resource.data.points + 50;
+      allow delete: if isOwner(uid);
+    }
+
+    // ---------- Avisos de mascotas perdidas ----------
+    match /lostPetAlerts/{alertId} {
+      allow read: if signedIn();
+      allow create: if ownsNew()
+                    && request.resource.data.status == 'searching'
+                    && request.resource.data.name is string
+                    && request.resource.data.name.size() > 0
+                    && textOk('details', 1000)
+                    && photoOk('photo');
+      // Solo quien lo publicó puede cerrarlo, y solo cambia el estado.
+      allow update: if ownsExisting()
+                    && request.resource.data.diff(resource.data).affectedKeys()
+                         .hasOnly(['status', 'resolvedAt', 'resolvedBy'])
+                    && request.resource.data.status in ['searching', 'found'];
+      allow delete: if ownsExisting();
+    }
+
+    // ---------- Huellitas compartidas (comunidad) ----------
+    // El id de la publicación es "{uid}_{entryId}": nadie puede pisar la de otra persona.
     match /sharedPaws/{postId} {
       allow read: if signedIn();
-      allow create: if signedIn()
-        && request.resource.data.ownerUid == request.auth.uid
-        && request.resource.data.entryId is string
-        && request.resource.data.title is string
-        && request.resource.data.title.size() <= 120
-        && request.resource.data.note is string
-        && request.resource.data.note.size() <= 1000
-        && request.resource.data.keys().hasOnly(['ownerUid','entryId','authorName','petName','petPhoto','type','title','note','photo','entryDate','createdAt']);
-      allow update: if signedIn()
-        && resource.data.ownerUid == request.auth.uid
-        && request.resource.data.ownerUid == resource.data.ownerUid
-        && request.resource.data.entryId == resource.data.entryId
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['authorName','petName','petPhoto','type','title','note','photo','entryDate','createdAt']);
-      allow delete: if signedIn() && resource.data.ownerUid == request.auth.uid;
+      allow create, update: if ownsNew()
+                            && postId.matches('^' + request.auth.uid + '_.*')
+                            && textOk('title', 120)
+                            && textOk('note', 1000)
+                            && photoOk('photo')
+                            && photoOk('petPhoto');
+      allow delete: if ownsExisting();
+
+      // Reacciones: un documento por persona, con su propio uid como id.
       match /reactions/{reactionUid} {
         allow read: if signedIn();
-        allow create, update: if signedIn()
-          && request.auth.uid == reactionUid
-          && request.resource.data.uid == request.auth.uid
-          && request.resource.data.emoji in ['❤️','🥰','🐾','😂','👏']
-          && request.resource.data.keys().hasOnly(['uid','emoji','updatedAt']);
-        allow delete: if signedIn() && request.auth.uid == reactionUid;
+        allow create, update: if isOwner(reactionUid)
+                              && request.resource.data.uid == reactionUid
+                              && request.resource.data.emoji is string
+                              && request.resource.data.emoji.size() <= 8;
+        allow delete: if isOwner(reactionUid);
       }
     }
 
-    // Avisos públicos de mascotas perdidas. El contacto y la foto son visibles para cualquiera.
-    match /lostPetAlerts/{alertId} {
-      allow read: if true;
-      allow create: if signedIn()
-        && request.resource.data.ownerUid == request.auth.uid
-        && request.resource.data.status == 'searching'
-        && request.resource.data.name is string
-        && request.resource.data.city is string
-        && request.resource.data.contact is string
-        && request.resource.data.details is string
-        && request.resource.data.keys().hasOnly(['name','species','city','contact','details','photo','displayName','ownerUid','status','createdAt','createdAtServer']);
-      allow update: if signedIn() && resource.data.ownerUid == request.auth.uid
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','resolvedAt','resolvedBy'])
-        && request.resource.data.status == 'found';
-      allow delete: if signedIn() && resource.data.ownerUid == request.auth.uid;
-    }
-    // Este documento contiene únicamente alias, puntos y categorías del ranking. Nunca email ni teléfono.
-    match /leaderboardProfiles/{uid} {
-      allow read: if true;
-      allow create, update: if isOwner(uid)
-        && request.resource.data.keys().hasOnly(['uid','displayName','points','species','animalType','petName','updatedAt'])
-        && request.resource.data.points is number
-        && request.resource.data.points >= 0;
-      allow delete: if isOwner(uid);
+    // Todo lo demás permanece cerrado.
+    match /{document=**} {
+      allow read, write: if false;
     }
   }
 }

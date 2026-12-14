@@ -1,0 +1,11 @@
+{
+  "name": "Huellita · El mundo de tu mejor amigo",
+  "short_name": "Huellita",
+  "description": "Ficha digital, placa QR, diario y salud de tu mascota.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f8f7f2",
+  "theme_color": "#3f5368",
+  "lang": "es",
+  "icons": [{ "src": "/favicon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }]
+}

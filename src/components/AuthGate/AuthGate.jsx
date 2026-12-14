@@ -1,12 +1,14 @@
 import { useState } from "react";
-import { PawPrint, Mail, LockKeyhole, Sparkles } from "lucide-react";
+import { PawPrint, Mail, LockKeyhole, Sparkles, Eye, EyeOff, TriangleAlert } from "lucide-react";
 import {
   createUserWithEmailAndPassword,
   signInWithEmailAndPassword,
   sendPasswordResetEmail,
+  signInWithPopup,
   updateProfile,
 } from "firebase/auth";
-import { auth, firebaseConfigured } from "../../firebase";
+import { auth, firebaseConfigured, googleProvider, missingFirebaseVars } from "../../firebase";
+import { authErrorMessage } from "../../utils/authErrors";
 import PawLoader from "../PawLoader";
 import "./AuthGate.css";
 export default function AuthGate({ onDemo }) {
@@ -17,6 +19,7 @@ export default function AuthGate({ onDemo }) {
   const [name, setName] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
   const submit = async (e) => {
     e.preventDefault();
     setError("");
@@ -24,28 +27,37 @@ export default function AuthGate({ onDemo }) {
     setBusy(true);
     try {
       if (!firebaseConfigured)
-        throw new Error(
-          "Configurá Firebase con las instrucciones del README para crear una cuenta real. Mientras tanto podés probar la demo.",
-        );
+        throw Object.assign(new Error("not-configured"), { code: "app/not-configured" });
+      const cleanEmail = email.trim();
       if (mode === "register") {
-        const cred = await createUserWithEmailAndPassword(
-          auth,
-          email,
-          password,
-        );
+        const cred = await createUserWithEmailAndPassword(auth, cleanEmail, password);
         if (name.trim())
           await updateProfile(cred.user, { displayName: name.trim() });
-      } else await signInWithEmailAndPassword(auth, email, password);
+      } else await signInWithEmailAndPassword(auth, cleanEmail, password);
     } catch (err) {
+      console.error("Error de autenticación", err?.code, err);
       setError(
-        err.code === "auth/invalid-credential"
-          ? "Email o contraseña incorrectos."
-          : err.code === "auth/email-already-in-use"
-            ? "Ese email ya tiene una cuenta."
-            : err.code === "auth/weak-password"
-              ? "La contraseña debe tener al menos 6 caracteres."
-              : err.message || "No se pudo iniciar sesión.",
+        err.code === "app/not-configured"
+          ? "Firebase no está configurado en este despliegue. Podés probar la demo mientras tanto."
+          : authErrorMessage(err),
       );
+    } finally {
+      setBusy(false);
+    }
+  };
+  const googleLogin = async () => {
+    setError("");
+    setResetSent(false);
+    if (!firebaseConfigured) {
+      setError("Firebase no está configurado en este despliegue.");
+      return;
+    }
+    setBusy(true);
+    try {
+      await signInWithPopup(auth, googleProvider);
+    } catch (err) {
+      console.error("Error con Google", err?.code, err);
+      setError(authErrorMessage(err));
     } finally {
       setBusy(false);
     }
@@ -67,13 +79,9 @@ export default function AuthGate({ onDemo }) {
       await sendPasswordResetEmail(auth, cleanEmail);
       setResetSent(true);
     } catch (err) {
-      setError(
-        err.code === "auth/invalid-email"
-          ? "Revisá que el email esté escrito correctamente."
-          : err.code === "auth/too-many-requests"
-            ? "Hubo demasiados intentos. Esperá unos minutos y volvé a probar."
-            : "No pudimos enviar el email. Revisá la dirección e intentá nuevamente.",
-      );
+      // Por privacidad no revelamos si el email existe: solo informamos errores técnicos.
+      if (err.code === "auth/user-not-found") setResetSent(true);
+      else setError(authErrorMessage(err));
     } finally {
       setBusy(false);
     }
@@ -157,7 +165,7 @@ export default function AuthGate({ onDemo }) {
               <div className="auth-input">
                 <LockKeyhole size={17} />
                 <input
-                  type="password"
+                  type={showPassword ? "text" : "password"}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="Mínimo 6 caracteres"
@@ -167,6 +175,15 @@ export default function AuthGate({ onDemo }) {
                   }
                   required
                 />
+                <button
+                  type="button"
+                  className="auth-eye"
+                  onClick={() => setShowPassword((v) => !v)}
+                  aria-label={showPassword ? "Ocultar contraseña" : "Mostrar contraseña"}
+                  aria-pressed={showPassword}
+                >
+                  {showPassword ? <EyeOff size={17} /> : <Eye size={17} />}
+                </button>
               </div>
             </label>
             {mode === "login" && (
@@ -194,11 +211,17 @@ export default function AuthGate({ onDemo }) {
                   : "Crear cuenta"}
             </button>
           </form>
+          <div className="auth-divider"><span>o</span></div>
+          <button type="button" className="auth-google" onClick={googleLogin} disabled={busy}>
+            <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9.1 3.6l6.8-6.8C35.8 2.4 30.3 0 24 0 14.6 0 6.5 5.4 2.6 13.2l7.9 6.1C12.4 13.6 17.7 9.5 24 9.5z"/><path fill="#4285F4" d="M46.1 24.6c0-1.6-.1-3.1-.4-4.6H24v9h12.4c-.5 2.9-2.1 5.3-4.5 6.9l7.3 5.7c4.3-4 6.9-9.9 6.9-17z"/><path fill="#FBBC05" d="M10.5 28.7a14.5 14.5 0 0 1 0-9.4l-7.9-6.1a24 24 0 0 0 0 21.6l7.9-6.1z"/><path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.3-5.7c-2 1.4-4.7 2.3-8.6 2.3-6.3 0-11.6-4.1-13.5-9.8l-7.9 6.1C6.5 42.6 14.6 48 24 48z"/></svg>
+            Continuar con Google
+          </button>
           <div className="auth-switch">
             {mode === "login"
               ? "¿Todavía no tenés cuenta?"
               : "¿Ya tenés cuenta?"}{" "}
             <button
+              type="button"
               onClick={() => {
                 setMode(mode === "login" ? "register" : "login");
                 setError("");
@@ -216,7 +239,19 @@ export default function AuthGate({ onDemo }) {
             </p>
           </div>
           {!firebaseConfigured && (
-            <button className="auth-demo" onClick={onDemo}>
+            <div className="auth-config-warning" role="alert">
+              <TriangleAlert size={17} />
+              <div>
+                <strong>Firebase no está configurado</strong>
+                <p>
+                  Faltan estas variables de entorno: <code>{missingFirebaseVars.join(", ")}</code>.
+                  Cargalas en el despliegue (Vercel → Settings → Environment Variables) y volvé a desplegar.
+                </p>
+              </div>
+            </div>
+          )}
+          {!firebaseConfigured && (
+            <button type="button" className="auth-demo" onClick={onDemo}>
               Explorar demo sin cuenta
             </button>
           )}

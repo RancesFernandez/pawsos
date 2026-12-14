@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   BookHeart,
   Footprints,
@@ -16,6 +16,7 @@ import { formatDate } from "../../utils/pet";
 import "./Diary.css";
 import { compressImage } from "../../utils/compressImage";
 import { openImagePreview } from "../../utils/imagePreview";
+import Pagination from "../Pagination/Pagination";
 
 const types = [
   { id: "walk", label: "Paseo", icon: Footprints, color: "green" },
@@ -35,7 +36,10 @@ export default function Diary({
 }) {
   const [showForm, setShowForm] = useState(false);
   const [filter, setFilter] = useState("all");
+  const [page, setPage] = useState(1);
+  const pageSize = 8;
   const [search, setSearch] = useState("");
+  useEffect(() => setPage(1), [filter, search]);
   const [form, setForm] = useState({
     type: "memory",
     title: "",
@@ -76,6 +80,7 @@ export default function Diary({
     [entries, filter, search],
   );
 
+  const pageEntries = filtered.slice((page - 1) * pageSize, page * pageSize);
   const addEntry = async (event) => {
     event.preventDefault();
     if (!form.title.trim() || saving || photoBusy) return;
@@ -317,7 +322,7 @@ export default function Diary({
         </div>
       )}
       <div className="diary-list">
-        {filtered.map((entry) => {
+        {pageEntries.map((entry) => {
           const type = types.find((item) => item.id === entry.type) || types[3];
           const Icon = type.icon;
           return (
@@ -402,6 +407,7 @@ export default function Diary({
             </article>
           );
         })}
+        <Pagination page={page} pageSize={pageSize} total={filtered.length} onChange={setPage} label="recuerdos" />
         {filtered.length === 0 && (
           <div className="empty-diary">
             <CalendarDays size={29} />

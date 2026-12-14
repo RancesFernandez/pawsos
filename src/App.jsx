@@ -1,9 +1,9 @@
-import { useEffect, useState } from "react";
-import { Heart, X, LogOut } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Heart, X, LogOut, RefreshCw } from "lucide-react";
 import { onAuthStateChanged, signOut } from "firebase/auth";
 import { emptyPet, starterEntries } from "./data/initialData";
 import { useLocalStorage } from "./hooks/useLocalStorage";
-import { auth, db, firebaseConfigured } from "./firebase";
+import { auth, firebaseConfigured, firebaseProjectId } from "./firebase";
 import {
   loadUserData,
   savePet as savePetRemote,
@@ -13,7 +13,12 @@ import {
   publishDiaryEntry,
   unpublishDiaryEntry,
   loadMySharedEntryIds,
+  loadPoints,
+  resetEntriesCache,
+  firestoreErrorMessage,
 } from "./services/firebaseData";
+import { useToast } from "./components/Toast/Toast";
+import Account from "./components/Account/Account";
 import { Analytics } from "@vercel/analytics/react";
 import Sidebar from "./components/Sidebar/Sidebar";
 import Topbar from "./components/Topbar/Topbar";
@@ -60,9 +65,16 @@ const pageMeta = {
     title: "Huellitas compartidas",
     subtitle: "Recuerdos elegidos para compartir amor con la comunidad.",
   },
+  account: {
+    title: "Mi cuenta",
+    subtitle: "Tu perfil, tu privacidad y tus datos.",
+  },
 };
 export default function App() {
+  const { toast } = useToast();
   const [pet, setPetLocal] = useLocalStorage("huellita-pet-v1", emptyPet);
+  const [pets, setPetsLocal] = useLocalStorage("huellita-pets-v1", []);
+  const [activePetId, setActivePetId] = useLocalStorage("huellita-active-pet-v1", "");
   const [entries, setEntriesLocal] = useLocalStorage(
     "huellita-entries-v1",
     starterEntries,
@@ -78,6 +90,10 @@ export default function App() {
   const [user, setUser] = useState(null);
   const [dataReady, setDataReady] = useState(false);
   const [dataLoadError, setDataLoadError] = useState("");
+  const [dataLoadCode, setDataLoadCode] = useState("");
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  const activePetRef = useRef(activePetId);
+  activePetRef.current = activePetId;
   const [authReady, setAuthReady] = useState(!firebaseConfigured);
   const [demo, setDemo] = useState(!firebaseConfigured);
   const [publicProfile, setPublicProfile] = useState(() =>
@@ -89,52 +105,64 @@ export default function App() {
   );
   const [points, setPoints] = useLocalStorage("huellita-care-points-v1", 0);
   const [sharedEntryIds, setSharedEntryIds] = useState([]);
+  const hydrate = useCallback(async (current) => {
+    setDataReady(false);
+    setDataLoadError("");
+    setDataLoadCode("");
+    try {
+      const data = await loadUserData(current.uid);
+      const loadedPets = data.pets?.length ? data.pets : data.pet ? [data.pet] : [];
+      setPetsLocal(loadedPets);
+      const selected =
+        loadedPets.find((p) => p.id === activePetRef.current) || loadedPets[0] || { ...emptyPet };
+      setActivePetId(selected.id || "");
+      setPetLocal(selected);
+      setEntriesLocal(
+        data.entries.map((entry) =>
+          entry.petId || !selected.id ? entry : { ...entry, petId: selected.id },
+        ),
+      );
+      // Lo secundario (comunidad y puntos) nunca debe impedir entrar a la app.
+      const [sharedIds, remotePoints] = await Promise.all([
+        loadMySharedEntryIds(current.uid).catch((err) => {
+          console.warn("No se pudieron consultar las publicaciones compartidas", err);
+          return [];
+        }),
+        loadPoints(current.uid).catch((err) => {
+          console.warn("No se pudieron leer los puntos", err);
+          return 0;
+        }),
+      ]);
+      setSharedEntryIds(sharedIds);
+      setPoints(remotePoints);
+      setDataReady(true);
+    } catch (e) {
+      console.error("No se pudo cargar el perfil de Firebase", e);
+      // Se conserva la copia local y se bloquean las escrituras hasta una lectura exitosa:
+      // así un fallback vacío nunca puede borrar datos en la nube.
+      setDataLoadCode(e?.code || "");
+      setDataLoadError(firestoreErrorMessage(e));
+    }
+  }, []);
   useEffect(() => {
     if (!firebaseConfigured) return;
-    return onAuthStateChanged(auth, async (current) => {
+    return onAuthStateChanged(auth, (current) => {
       setUser(current);
       setAuthReady(true);
       if (!current) {
-        // Do not erase the browser cache on sign-out. Firestore remains the
-        // source of truth for signed-in accounts, and a failed read must never
-        // turn into an empty profile that could later overwrite cloud data.
         setDataReady(false);
         setDataLoadError("");
+        resetEntriesCache();
         return;
       }
       setDemo(false);
-      setDataReady(false);
-      setDataLoadError("");
-      try {
-        const data = await loadUserData(current.uid);
-        setPetLocal(data.pet || { ...emptyPet });
-        setEntriesLocal(data.entries);
-        const sharedIds = await loadMySharedEntryIds(current.uid).catch(
-          (err) => {
-            console.warn(
-              "No se pudieron consultar las publicaciones compartidas",
-              err,
-            );
-            return [];
-          },
-        );
-        setSharedEntryIds(sharedIds);
-        const { doc, getDoc } = await import("firebase/firestore");
-        const snap = await getDoc(doc(db, "leaderboardProfiles", current.uid));
-        setPoints(snap.exists() ? Number(snap.data().points || 0) : 0);
-        setDataReady(true);
-      } catch (e) {
-        console.error("No se pudo cargar el perfil de Firebase", e);
-        // Keep the last local copy intact and block all writes until a successful
-        // cloud read. This prevents an empty fallback from deleting diary entries.
-        setDataLoadError(
-          e?.code === "permission-denied"
-            ? "Firebase rechazó la lectura de tus datos. Revisá las reglas de Firestore y que estés usando el proyecto correcto."
-            : "No pudimos leer tus datos de Firebase. Revisá tu conexión y la configuración del proyecto. No modificamos tu copia local.",
-        );
-      }
+      hydrate(current);
     });
-  }, []);
+  }, [hydrate]);
+  useEffect(() => {
+    document.title =
+      active === "home" ? "Huellita · El mundo de tu mejor amigo" : `${pageMeta[active]?.title || "Huellita"} · Huellita`;
+  }, [active]);
   useEffect(() => {
     const syncRoute = () => {
       const hash = window.location.hash;
@@ -172,44 +200,79 @@ export default function App() {
     return () => window.removeEventListener("hashchange", sync);
   }, [pet.id]);
   const setPet = async (next) => {
-    setPetLocal(next);
+    const normalized = { ...next, id: next.id || crypto.randomUUID() };
+    setPetLocal(normalized);
+    setActivePetId(normalized.id);
+    setPetsLocal((current) => {
+      const list = current.length ? current : (pet.id ? [pet] : []);
+      const exists = list.some((item) => item.id === normalized.id);
+      return exists ? list.map((item) => item.id === normalized.id ? normalized : item) : [...list, normalized];
+    });
     if (user && firebaseConfigured) {
       try {
-        const saved = await savePetRemote(user.uid, next, user);
+        const saved = await savePetRemote(user.uid, normalized, user);
         setPetLocal(saved);
+        setPetsLocal((current) => current.map((item) => item.id === saved.id ? saved : item));
       } catch (e) {
         console.error("Error guardando mascota en Firebase", e);
-        window.alert(
-          "No se pudo guardar en Firebase. Revisá la configuración y las reglas.",
-        );
+        toast("No se pudo guardar en Firebase. Tus cambios siguen en este dispositivo; reintentá en unos instantes.", "error");
+        return;
       }
     }
+    toast(user && firebaseConfigured ? "Ficha guardada ✓" : "Ficha guardada en este dispositivo ✓");
+  };
+  const switchPet = (id) => {
+    const chosen = pets.find((item) => item.id === id);
+    if (!chosen) return;
+    setPetLocal(chosen);
+    setActivePetId(chosen.id);
+  };
+  const addPet = () => {
+    const fresh = { ...emptyPet, id: crypto.randomUUID?.() || String(Date.now()), name: "" };
+    setPetsLocal((current) => {
+      const list = current.length ? current : (pet.id || pet.name ? [{ ...pet, id: pet.id || crypto.randomUUID() }] : []);
+      return [...list, fresh];
+    });
+    setPetLocal(fresh);
+    setActivePetId(fresh.id);
+    navigate("profile");
   };
   const setEntries = (updater) =>
-    setEntriesLocal((current) =>
-      typeof updater === "function" ? updater(current) : updater,
-    );
+    setEntriesLocal((current) => {
+      const next = typeof updater === "function" ? updater(current) : updater;
+      return next.map((entry) => entry.petId || !pet.id ? entry : { ...entry, petId: pet.id });
+    });
+  const syncErrorShown = useRef(false);
   useEffect(() => {
-    if (user && firebaseConfigured && dataReady)
-      saveEntriesRemote(user.uid, entries).catch((e) =>
-        console.error("Error guardando diario", e),
-      );
+    if (!(user && firebaseConfigured && dataReady)) return;
+    // Pequeño retraso para agrupar cambios seguidos en una sola escritura.
+    const timer = window.setTimeout(() => {
+      saveEntriesRemote(user.uid, entries)
+        .then(() => { syncErrorShown.current = false; })
+        .catch((e) => {
+          console.error("Error guardando diario", e);
+          if (!syncErrorShown.current) {
+            syncErrorShown.current = true;
+            toast("No pudimos sincronizar el diario con Firebase. Reintentaremos en el próximo cambio.", "error");
+          }
+        });
+    }, 600);
+    return () => window.clearTimeout(timer);
   }, [entries, user, dataReady]);
   const saveDiaryEntry = async (entry, shareWithCommunity = false) => {
-    const nextEntries = [entry, ...entries];
+    const petEntry = { ...entry, petId: pet.id || "" };
+    const nextEntries = [petEntry, ...entries];
     // In a real account, points are awarded only after Firestore confirms the save.
     if (user && firebaseConfigured) {
       await saveEntriesRemote(user.uid, nextEntries);
       if (shareWithCommunity) {
-        await publishDiaryEntry(user.uid, entry, pet, user);
+        await publishDiaryEntry(user.uid, petEntry, pet, user);
         setSharedEntryIds((current) =>
           current.includes(entry.id) ? current : [...current, entry.id],
         );
       }
     } else if (shareWithCommunity) {
-      window.alert(
-        "Para compartir recuerdos con la comunidad, iniciá sesión con Firebase. El recuerdo se guardará en tu diario.",
-      );
+      toast("Para compartir con la comunidad necesitás una cuenta. El recuerdo se guardó en tu diario.", "info");
     }
     setEntriesLocal(nextEntries);
     await awardPoints(10);
@@ -227,15 +290,13 @@ export default function App() {
   };
   const toggleSharedEntry = async (entry) => {
     if (!user || !firebaseConfigured) {
-      window.alert(
-        "Para compartir recuerdos con la comunidad, iniciá sesión con Firebase.",
-      );
+      toast("Para compartir con la comunidad, iniciá sesión con tu cuenta.", "info");
       return;
     }
     const isShared = sharedEntryIds.includes(entry.id);
     try {
       if (isShared) await unpublishDiaryEntry(user.uid, entry.id);
-      else await publishDiaryEntry(user.uid, entry, pet, user);
+      else await publishDiaryEntry(user.uid, { ...entry, petId: entry.petId || pet.id || "" }, pet, user);
       setSharedEntryIds((current) =>
         isShared
           ? current.filter((id) => id !== entry.id)
@@ -243,21 +304,24 @@ export default function App() {
       );
     } catch (error) {
       console.error("No se pudo actualizar la publicación comunitaria", error);
-      window.alert(
-        "No se pudo actualizar Huellitas compartidas. Revisá las reglas de Firestore e intentá nuevamente.",
+      toast(
+        isShared ? "No pudimos retirar la publicación." : "No pudimos compartir el recuerdo.",
+        "error",
       );
+      return;
     }
+    toast(isShared ? "Retiramos el recuerdo de la comunidad." : "¡Recuerdo compartido con la comunidad! 🐾");
   };
   const awardPoints = async (amount) => {
-    const next = points + amount;
-    setPoints(next);
     if (user && firebaseConfigured) {
+      setPoints((current) => current + amount);
       try {
-        await updateLeaderboard(user.uid, next, pet, user);
+        // La suma es atómica en el servidor; se muestra el total real devuelto.
+        setPoints(await updateLeaderboard(user.uid, amount, pet, user));
       } catch (e) {
         console.error("No se pudieron actualizar los puntos", e);
       }
-    }
+    } else setPoints((current) => current + amount);
   };
   const navigate = (page) => {
     const safePage = Object.prototype.hasOwnProperty.call(pageMeta, page)
@@ -275,10 +339,12 @@ export default function App() {
     }
     try {
       await signOut(auth);
+      resetEntriesCache();
       setMobileNavOpen(false);
+      navigate("home");
     } catch (error) {
       console.error("No se pudo cerrar la sesión", error);
-      window.alert("No se pudo cerrar la sesión. Intentá nuevamente.");
+      toast("No se pudo cerrar la sesión. Intentá nuevamente.", "error");
     }
   };
 
@@ -291,6 +357,8 @@ export default function App() {
     );
   };
   const meta = pageMeta[active] || pageMeta.home;
+  const currentPets = pets.length ? pets : (pet.id || pet.name ? [{ ...pet, id: pet.id || "legacy-pet" }] : []);
+  const petEntries = entries.filter((entry) => entry.petId ? entry.petId === pet.id : currentPets.length <= 1);
   if (publicProfile) {
     if (publicLoading)
       return <PawLoader message="Buscando la ficha de tu mascota…" />;
@@ -333,13 +401,19 @@ export default function App() {
             Por seguridad, la aplicación no va a guardar una ficha vacía ni a
             sincronizar cambios hasta que Firebase vuelva a responder.
           </p>
+          {dataLoadCode && (
+            <p className="data-error-code">
+              Código técnico: <code>{dataLoadCode}</code>
+              {firebaseProjectId && <> · Proyecto: <code>{firebaseProjectId}</code></>}
+            </p>
+          )}
           <div className="data-error-actions">
             <button
               type="button"
               className="primary-button"
-              onClick={() => window.location.reload()}
+              onClick={() => hydrate(user)}
             >
-              Reintentar
+              <RefreshCw size={16} /> Reintentar
             </button>
             <button
               type="button"
@@ -357,7 +431,8 @@ export default function App() {
   if (!user && !demo) return <AuthGate onDemo={() => setDemo(true)} />;
   return (
     <div className="app-shell">
-      <Sidebar active={active} onNavigate={navigate} pet={pet} />
+      <a className="skip-link" href="#contenido" onClick={(e) => { e.preventDefault(); document.getElementById("contenido")?.focus(); }}>Saltar al contenido</a>
+      <Sidebar active={active} onNavigate={navigate} pet={pet} pets={currentPets} onSwitchPet={switchPet} onAddPet={addPet} user={user} />
       {mobileNavOpen && (
         <div
           className="mobile-nav-overlay"
@@ -370,15 +445,19 @@ export default function App() {
           >
             <X size={20} />
           </button>
-          <Sidebar active={active} onNavigate={navigate} pet={pet} />
+          <Sidebar active={active} onNavigate={navigate} pet={pet} pets={currentPets} onSwitchPet={switchPet} onAddPet={addPet} user={user} />
         </div>
       )}
-      <main className="main-content">
+      <main className="main-content" id="contenido" tabIndex={-1}>
         <Topbar
           title={meta.title}
           subtitle={meta.subtitle}
           onAdd={addMemory}
           onMobileMenu={() => setMobileNavOpen(true)}
+          pet={pet}
+          pets={currentPets}
+          onSwitchPet={switchPet}
+          onAddPet={addPet}
         />
         <div className="session-strip">
           <span>
@@ -400,16 +479,16 @@ export default function App() {
           )}
         </div>
         {active === "home" && (
-          <Dashboard pet={pet} entries={entries} onNavigate={navigate} />
+          <Dashboard pet={pet} entries={petEntries} onNavigate={navigate} />
         )}
         {active === "profile" && (
-          <PetProfile pet={pet} setPet={setPet} onNavigate={navigate} />
+          <PetProfile pet={pet} pets={currentPets} onSwitchPet={switchPet} onAddPet={addPet} setPet={setPet} onNavigate={navigate} />
         )}
-        {active === "qr" && <QRCard pet={pet} onNavigate={navigate} />}
+        {active === "qr" && <QRCard pet={pet} setPet={setPet} onNavigate={navigate} />}
         {active === "diary" && (
           <Diary
             pet={pet}
-            entries={entries}
+            entries={petEntries}
             setEntries={setEntries}
             onSaveEntry={saveDiaryEntry}
             onDeleteEntry={deleteDiaryEntry}
@@ -424,11 +503,22 @@ export default function App() {
           />
         )}
         {active === "health" && (
-          <HealthRecords entries={entries} setEntries={setEntries} pet={pet} />
+          <HealthRecords entries={petEntries} setEntries={setEntries} pet={pet} />
+        )}
+        {active === "account" && (
+          <Account
+            user={user}
+            pet={pet}
+            pets={currentPets}
+            entries={entries}
+            points={points}
+            onLogout={handleLogout}
+            onWiped={() => { setPetsLocal([]); setPetLocal({ ...emptyPet }); setEntriesLocal([]); setPoints(0); }}
+          />
         )}
         {active === "ranking" && (
           <Leaderboard
-            entries={entries}
+            entries={petEntries}
             pet={pet}
             user={{ ...user, uid: user?.uid, points }}
           />

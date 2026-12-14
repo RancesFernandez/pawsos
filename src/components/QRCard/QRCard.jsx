@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import { QRCodeCanvas } from "qrcode.react";
 import {
   Download,
@@ -8,12 +8,18 @@ import {
   Check,
   Link2,
   Printer,
+  Siren,
+  Share2,
 } from "lucide-react";
 import PetAvatar from "../PetAvatar/PetAvatar";
+import { useToast } from "../Toast/Toast";
 import "./QRCard.css";
 
-export default function QRCard({ pet, onNavigate }) {
+export default function QRCard({ pet, setPet, onNavigate }) {
   const qrRef = useRef(null);
+  const { toast, confirm } = useToast();
+  const [lostNote, setLostNote] = useState(pet.lostMessage || "");
+  const [savingLost, setSavingLost] = useState(false);
   const profileUrl =
     typeof window !== "undefined"
       ? `${window.location.origin}${window.location.pathname}#/pet/${pet.id}`
@@ -21,11 +27,43 @@ export default function QRCard({ pet, onNavigate }) {
   const copyLink = async () => {
     try {
       await navigator.clipboard.writeText(profileUrl);
-      window.alert(
-        "¡Enlace copiado! Cuando publiques la web, compartí ese enlace con quien quieras.",
-      );
+      toast("¡Enlace copiado! Ya podés compartirlo.");
     } catch {
       window.prompt("Copiá el enlace de tu ficha:", profileUrl);
+    }
+  };
+  const shareWhatsApp = () =>
+    window.open(
+      `https://wa.me/?text=${encodeURIComponent(`Ficha de ${pet.name || "mi mascota"}: ${profileUrl}`)}`,
+      "_blank",
+      "noopener",
+    );
+  const toggleLost = async () => {
+    if (!pet.id) {
+      toast("Primero guardá la ficha de tu mascota.", "info");
+      return;
+    }
+    const goingLost = !pet.lost;
+    const ok = await confirm({
+      title: goingLost ? `¿Activar el modo “perdida” para ${pet.name || "tu mascota"}?` : "¿Ya volvió a casa?",
+      message: goingLost
+        ? "Quien escanee su QR verá un aviso destacado para contactarte cuanto antes."
+        : "Quitaremos el aviso destacado de su ficha pública.",
+      confirmLabel: goingLost ? "Activar modo perdida" : "Sí, volvió a casa",
+      danger: goingLost,
+    });
+    if (!ok) return;
+    setSavingLost(true);
+    try {
+      await setPet({
+        ...pet,
+        lost: goingLost,
+        lostSince: goingLost ? new Date().toISOString() : "",
+        lostMessage: goingLost ? lostNote.trim().slice(0, 300) : "",
+      });
+      if (!goingLost) setLostNote("");
+    } finally {
+      setSavingLost(false);
     }
   };
   const downloadQR = () => {
@@ -147,11 +185,44 @@ export default function QRCard({ pet, onNavigate }) {
             <button className="secondary-button full-button" onClick={copyLink}>
               <Copy size={15} /> Copiar enlace de la ficha
             </button>
+            <button className="secondary-button full-button" onClick={shareWhatsApp}>
+              <Share2 size={15} /> Enviar por WhatsApp
+            </button>
             <button
               className="text-link-button"
               onClick={() => onNavigate("profile")}
             >
               Completar o editar datos <ExternalLink size={13} />
+            </button>
+          </div>
+          <div className={`qr-action-card lost-mode-card${pet.lost ? " is-lost" : ""}`}>
+            <span className="action-card-icon action-orange">
+              <Siren size={19} />
+            </span>
+            <h3>{pet.lost ? "Modo perdida activado" : "Modo perdida"}</h3>
+            <p>
+              {pet.lost
+                ? "Su ficha pública muestra un aviso destacado a quien escanee el QR."
+                : "Si se pierde, activalo: su ficha mostrará un aviso destacado a quien la encuentre."}
+            </p>
+            {!pet.lost && (
+              <label className="lost-mode-note">
+                Mensaje opcional para quien la encuentre
+                <textarea
+                  rows="2"
+                  maxLength={300}
+                  value={lostNote}
+                  onChange={(e) => setLostNote(e.target.value)}
+                  placeholder="Ej. Se asusta con los ruidos, por favor llamame."
+                />
+              </label>
+            )}
+            <button
+              className={pet.lost ? "secondary-button full-button" : "danger-button full-button"}
+              onClick={toggleLost}
+              disabled={savingLost}
+            >
+              {savingLost ? "Guardando…" : pet.lost ? "Ya volvió a casa" : "Activar modo perdida"}
             </button>
           </div>
           <div className="qr-safety-note">

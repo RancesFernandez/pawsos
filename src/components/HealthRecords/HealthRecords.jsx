@@ -1,38 +1,57 @@
 import { useState } from "react";
 import { Syringe, Stethoscope, Plus, CalendarDays, Trash2 } from "lucide-react";
 import "./HealthRecords.css";
+import Pagination from "../Pagination/Pagination";
+import WeightTracker from "../WeightTracker/WeightTracker";
+import { healthKinds, kindLabel, getReminders, daysLabel } from "../../utils/reminders";
+import { useToast } from "../Toast/Toast";
 
 export default function HealthRecords({ entries, setEntries, pet }) {
+  const { toast, confirm } = useToast();
   const [kind, setKind] = useState("vaccine");
   const [title, setTitle] = useState("");
   const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
   const [nextDate, setNextDate] = useState("");
   const [notes, setNotes] = useState("");
   const [vet, setVet] = useState(pet.vetName || "");
+  const [page, setPage] = useState(1);
+  const pageSize = 6;
   const records = entries
     .filter((e) => e.type === "vaccine" || e.type === "vet")
     .sort((a, b) => new Date(b.date) - new Date(a.date));
 
+  const pageRecords = records.slice((page - 1) * pageSize, page * pageSize);
   const add = (event) => {
     event.preventDefault();
     if (!title.trim() || !date) return;
     const record = {
       id: crypto.randomUUID?.() || String(Date.now()),
-      type: kind,
+      type: healthKinds[kind].type,
+      subtype: kind,
       title: title.trim(),
       date: new Date(`${date}T12:00:00`).toISOString(),
       nextDate,
       note: notes.trim(),
       vetName: vet.trim(),
     };
-    setEntries((current) => [record, ...current]);
+    setEntries((current) => [ { ...record, petId: pet.id || "" }, ...current]);
+    setPage(1);
     setTitle("");
     setNextDate("");
     setNotes("");
+    toast("Registro de salud guardado ✓");
   };
 
-  const remove = (id) =>
-    setEntries((current) => current.filter((e) => e.id !== id));
+  const remove = async (record) => {
+    const ok = await confirm({
+      title: "¿Eliminar este registro?",
+      message: `Se quitará “${record.title}” del historial de salud.`,
+      confirmLabel: "Eliminar",
+      danger: true,
+    });
+    if (ok) setEntries((current) => current.filter((e) => e.id !== record.id));
+  };
+  const reminders = getReminders(pet, entries).filter((r) => r.kind !== "birthday");
   return (
     <section className="health-page">
       <div className="health-hero">
@@ -49,6 +68,20 @@ export default function HealthRecords({ entries, setEntries, pet }) {
           </p>
         </div>
       </div>
+      {reminders.length > 0 && (
+        <div className="health-reminders" role="region" aria-label="Próximas fechas">
+          <strong>Próximas fechas</strong>
+          <ul>
+            {reminders.slice(0, 4).map((r) => (
+              <li key={r.id} className={r.daysLeft < 0 ? "is-overdue" : r.daysLeft <= 7 ? "is-soon" : ""}>
+                <span>{r.title}</span>
+                <small>{daysLabel(r.daysLeft)}</small>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      <WeightTracker entries={entries} setEntries={setEntries} pet={pet} />
       <div className="health-layout">
         <form className="health-form" onSubmit={add}>
           <h3>
@@ -57,18 +90,17 @@ export default function HealthRecords({ entries, setEntries, pet }) {
           <label>
             Tipo de registro
             <select value={kind} onChange={(e) => setKind(e.target.value)}>
-              <option value="vaccine">Vacuna</option>
-              <option value="vet">Visita al veterinario</option>
-              <option value="vet">Desparacitario</option>
-              <option value="vet">Antipulgas</option>
-
-
+              {Object.entries(healthKinds).map(([value, item]) => (
+                <option key={value} value={value}>{item.label}</option>
+              ))}
             </select>
           </label>
           <label>
             {kind === "vaccine"
               ? "Nombre de la vacuna *"
-              : "Motivo de la visita *"}
+              : kind === "vet" || kind === "checkup"
+                ? "Motivo de la visita *"
+                : "Producto o detalle *"}
             <input
               required
               value={title}
@@ -128,7 +160,7 @@ export default function HealthRecords({ entries, setEntries, pet }) {
             <CalendarDays size={23} />
           </div>
           {records.length ? (
-            records.map((r) => {
+            pageRecords.map((r) => {
               const Vaccine = r.type === "vaccine";
               return (
                 <article className="health-record" key={r.id}>
@@ -153,7 +185,7 @@ export default function HealthRecords({ entries, setEntries, pet }) {
                       </span>
                     </div>
                     <small>
-                      {Vaccine ? "Vacuna" : "Visita veterinaria"}
+                      {kindLabel(r)}
                       {r.vetName ? ` · ${r.vetName}` : ""}
                     </small>
                     {r.note && <p>{r.note}</p>}
@@ -168,7 +200,7 @@ export default function HealthRecords({ entries, setEntries, pet }) {
                   </div>
                   <button
                     className="health-delete"
-                    onClick={() => remove(r.id)}
+                    onClick={() => remove(r)}
                     aria-label={`Eliminar ${r.title}`}
                   >
                     <Trash2 size={16} />
@@ -186,6 +218,7 @@ export default function HealthRecords({ entries, setEntries, pet }) {
               </p>
             </div>
           )}
+          <Pagination page={page} pageSize={pageSize} total={records.length} onChange={setPage} label="registros" />
         </div>
       </div>
     </section>

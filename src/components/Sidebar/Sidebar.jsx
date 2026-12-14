@@ -9,6 +9,7 @@ import {
   Trophy,
   Stethoscope,
   Users,
+  UserRound,
 } from "lucide-react";
 import "./Sidebar.css";
 import { openImagePreview } from "../../utils/imagePreview";
@@ -21,9 +22,10 @@ const navItems = [
   { id: "community", label: "Huellitas compartidas", icon: Users },
   { id: "health", label: "Salud y veterinaria", icon: Stethoscope },
   { id: "ranking", label: "Club de Buenas Huellas", icon: Trophy },
+  { id: "account", label: "Mi cuenta", icon: UserRound },
 ];
 
-export default function Sidebar({ active, onNavigate, pet }) {
+export default function Sidebar({ active, onNavigate, pet, user }) {
   return (
     <aside className="sidebar">
       <button
@@ -45,6 +47,7 @@ export default function Sidebar({ active, onNavigate, pet }) {
           <button
             key={id}
             className={`nav-item ${active === id ? "active" : ""}`}
+            aria-current={active === id ? "page" : undefined}
             onClick={() => onNavigate(id)}
           >
             <Icon size={19} />
@@ -82,7 +85,7 @@ export default function Sidebar({ active, onNavigate, pet }) {
           </div>
           <div>
             <strong>{pet.name || "Mi mascota"}</strong>
-            <small>Tu perfil familiar</small>
+            <small>{user?.displayName || user?.email || "Tu perfil familiar"}</small>
           </div>
           <span className="online-dot" />
         </div>

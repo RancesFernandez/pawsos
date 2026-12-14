@@ -9,13 +9,16 @@ import {
   AlertTriangle,
   PawPrint,
   Share2,
+  Siren,
 } from "lucide-react";
 import PetAvatar from "../PetAvatar/PetAvatar";
 import { getAgeLabel } from "../../utils/pet";
+import { useToast } from "../Toast/Toast";
 import "./PublicPet.css";
 
 export default function PublicPet({ pet, onBack }) {
   const [showDetails, setShowDetails] = useState(false);
+  const { toast } = useToast();
   const phone = (pet.phone || "").replace(/[^\d+]/g, "");
   const whatsapp = (pet.whatsapp || pet.phone || "").replace(/\D/g, "");
   const share = async () => {
@@ -28,7 +31,7 @@ export default function PublicPet({ pet, onBack }) {
         });
       else {
         await navigator.clipboard.writeText(window.location.href);
-        window.alert("Enlace copiado.");
+        toast("Enlace copiado.");
       }
     } catch {}
   };
@@ -46,6 +49,22 @@ export default function PublicPet({ pet, onBack }) {
         </span>
       </header>
       <section className="public-pet-card">
+        {pet.lost && (
+          <div className="public-lost-banner" role="alert">
+            <Siren size={22} />
+            <div>
+              <strong>¡Me perdí! Mi familia me está buscando</strong>
+              <p>
+                {pet.lostMessage || "Por favor contactá a mi familia lo antes posible."}
+                {pet.lostSince && (
+                  <small>
+                    {" "}Desde el {new Date(pet.lostSince).toLocaleDateString("es-UY", { day: "numeric", month: "long" })}.
+                  </small>
+                )}
+              </p>
+            </div>
+          </div>
+        )}
         <div className="public-cover">
           <div className="public-cover-sun" />
           <span>
@@ -192,7 +211,7 @@ export default function PublicPet({ pet, onBack }) {
         <small>Huellita · Ficha pública de identificación</small>
       </footer>
       <button className="public-back" onClick={onBack}>
-        Volver al panel de demostración
+        Ir a Huellita
       </button>
     </main>
   );
