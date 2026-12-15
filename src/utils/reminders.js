@@ -18,31 +18,78 @@ export const healthKinds = {
 export const kindLabel = (entry) =>
   healthKinds[entry.subtype]?.label || (entry.type === "vaccine" ? "Vacuna" : "Visita veterinaria");
 
+const normalize = (text = "") =>
+  String(text).trim().toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\s+/g, " ");
+
+export const seriesKeyOf = (entry) => `${entry.subtype || entry.type}::${normalize(entry.title)}`;
+
+export const isHealthEntry = (entry) => entry.type === "vaccine" || entry.type === "vet";
+
+/**
+ * Agrupa los registros de salud en "series": todas las aplicaciones de la misma
+ * vacuna (o del mismo control, desparasitación, etc.) quedan juntas.
+ * No requiere migrar datos: los registros viejos con el mismo tipo y nombre se unen solos.
+ */
+export function groupHealthSeries(entries) {
+  const map = new Map();
+  entries.filter(isHealthEntry).forEach((entry) => {
+    const key = seriesKeyOf(entry);
+    if (!map.has(key)) map.set(key, []);
+    map.get(key).push(entry);
+  });
+  const today = startOfDay(new Date());
+  return [...map.entries()]
+    .map(([key, items]) => {
+      const sorted = [...items].sort((a, b) => new Date(b.date) - new Date(a.date));
+      const latest = sorted[0];
+      const due = parseDay(latest.nextDate);
+      return {
+        key,
+        title: String(latest.title || "").trim(),
+        type: latest.type,
+        subtype: latest.subtype,
+        label: kindLabel(latest),
+        items: sorted,
+        latest,
+        due,
+        daysLeft: due ? Math.round((due - today) / DAY) : null,
+      };
+    })
+    .sort((a, b) => {
+      const aOver = a.daysLeft !== null && a.daysLeft < 0;
+      const bOver = b.daysLeft !== null && b.daysLeft < 0;
+      if (aOver !== bOver) return aOver ? -1 : 1;
+      return new Date(b.latest.date) - new Date(a.latest.date);
+    });
+}
+
 /**
  * Próximas fechas importantes: refuerzos de vacunas, controles y cumpleaños.
- * Devuelve vencidos y próximos 60 días, ordenados por fecha.
+ * Solo la aplicación más reciente de cada serie genera recordatorio, así que al
+ * registrar una nueva aplicación el recordatorio anterior se renueva solo.
  */
 export function getReminders(pet, entries, horizonDays = 60) {
   const today = startOfDay(new Date());
   const items = [];
-  const records = entries.filter((e) => e.type === "vaccine" || e.type === "vet");
 
-  records.forEach((record) => {
-    const due = parseDay(record.nextDate);
-    if (!due) return;
-    // Si ya hay otro registro igual posterior a la fecha prevista, se considera cumplido.
-    const done = records.some(
-      (other) =>
-        other.id !== record.id &&
-        other.title?.trim().toLowerCase() === record.title?.trim().toLowerCase() &&
-        parseDay(other.date) >= due,
-    );
-    if (done) return;
-    items.push({ id: `rec-${record.id}`, kind: record.type, title: record.title, label: kindLabel(record), due });
+  groupHealthSeries(entries).forEach((series) => {
+    if (!series.due) return;
+    items.push({
+      id: `rec-${series.latest.id}`,
+      seriesKey: series.key,
+      kind: series.type,
+      title: series.title,
+      label: series.label,
+      due: series.due,
+    });
   });
 
+  // La fecha de vacuna de la ficha se considera cumplida si ya se registró una vacuna desde esa fecha.
   const profileDue = parseDay(pet?.nextVaccineDate);
-  if (profileDue) items.push({ id: "profile-vaccine", kind: "vaccine", title: "Próxima vacuna", label: "Vacuna", due: profileDue });
+  if (profileDue) {
+    const covered = entries.some((e) => e.type === "vaccine" && parseDay(e.date) >= profileDue);
+    if (!covered) items.push({ id: "profile-vaccine", kind: "vaccine", title: "Próxima vacuna", label: "Vacuna", due: profileDue, fromProfile: true });
+  }
 
   const birth = parseDay(pet?.birthDate);
   if (birth) {
@@ -56,6 +103,19 @@ export function getReminders(pet, entries, horizonDays = 60) {
     .map((item) => ({ ...item, daysLeft: Math.round((item.due - today) / DAY) }))
     .filter((item) => item.daysLeft <= horizonDays)
     .sort((a, b) => a.daysLeft - b.daysLeft);
+}
+
+/** Sugiere la próxima fecha repitiendo el intervalo que tuvo la aplicación anterior. */
+export function suggestNextDate(latest, newDate) {
+  const prevDate = parseDay(latest?.date);
+  const prevNext = parseDay(latest?.nextDate);
+  if (!prevDate || !prevNext || !newDate) return "";
+  const gap = Math.round((prevNext - prevDate) / DAY);
+  if (gap <= 0) return "";
+  const base = parseDay(newDate);
+  if (!base) return "";
+  const out = new Date(base.getTime() + gap * DAY);
+  return `${out.getFullYear()}-${String(out.getMonth() + 1).padStart(2, "0")}-${String(out.getDate()).padStart(2, "0")}`;
 }
 
 export function daysLabel(days) {
